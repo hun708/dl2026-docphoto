@@ -26,7 +26,7 @@ import yaml
 from src import config, tracking
 from src.data.dataset import load_table, pixel_table
 from src.data.splits import build_splits
-from src.evaluate import rmse  # noqa: F401  (TASK 6 needs it)
+from src.evaluate import rmse
 from src.models.mlp import MLP
 from src.seed import set_seed
 
@@ -58,7 +58,8 @@ def to_tensor(a, device: str) -> torch.Tensor:
 
 def make_optimizer(model: torch.nn.Module, cfg: dict) -> torch.optim.Optimizer:
     """TASK 3. The optimiser, using cfg['train']['lr'] and cfg['train']['weight_decay']."""
-    raise NotImplementedError("TASK 3: choose the optimiser")
+    tr = cfg["train"]
+    return torch.optim.AdamW(model.parameters(), lr=tr["lr"], weight_decay=tr["weight_decay"])
 
 
 def train_epoch(model: torch.nn.Module, optimizer: torch.optim.Optimizer, loss_fn: torch.nn.Module,
@@ -69,21 +70,37 @@ def train_epoch(model: torch.nn.Module, optimizer: torch.optim.Optimizer, loss_f
     run is reproducible, step the optimiser once per minibatch, and return the
     mean training loss over the epoch, weighted by minibatch size.
     """
-    raise NotImplementedError("TASK 4: the minibatch loop")
+    model.train()
+    total_loss = 0.0
+    order = torch.randperm(len(X), generator=generator)
+    for indices in order.split(batch_size):
+        optimizer.zero_grad(set_to_none=True)
+        loss = loss_fn(model(X[indices]), y[indices])
+        loss.backward()
+        optimizer.step()
+        total_loss += loss.item() * len(indices)
+    return total_loss / len(X)
 
 
+@torch.inference_mode()
 def predict(model: torch.nn.Module, X: torch.Tensor, batch_size: int = 1024) -> np.ndarray:
     """TASK 5. The model's outputs for every row of X, as a numpy array of shape (len(X),).
 
     Evaluation mode, no gradients, and it must give the same answer for a row
     whether that row is predicted alone or inside a batch.
     """
-    raise NotImplementedError("TASK 5: inference")
+    model.eval()
+    if len(X) == 0:
+        return np.empty(0, dtype=np.float32)
+    return np.concatenate([model(batch).detach().cpu().numpy() for batch in X.split(batch_size)])
 
 
 def validate(model: torch.nn.Module, X_val: torch.Tensor, y_val: np.ndarray, ok: np.ndarray) -> float:
     """TASK 6. RMSE on the validation rows where `ok` is True (the scoreable ones)."""
-    raise NotImplementedError("TASK 6: validation")
+    mask = np.asarray(ok, dtype=bool)
+    if not mask.any():
+        raise ValueError("No scoreable rows in this split")
+    return rmse(np.asarray(y_val)[mask], predict(model, X_val)[mask])
 
 
 # ------------------------------------------------------------------ given

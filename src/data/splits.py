@@ -49,4 +49,22 @@ def build_splits(df: pd.DataFrame, group_column: str = "group_strict", val_fract
     looks like. Together they cover every row exactly once, and no value of
     `group_column` is on both sides.
     """
-    raise NotImplementedError("TASK 1: the grouped split")
+    if not 0 < val_fraction < 1:
+        raise ValueError("val_fraction must be between zero and one")
+    groups = df[group_column]
+    if groups.isna().any():
+        raise ValueError(f"Missing values in {group_column}")
+    counts = groups.value_counts().sort_index()
+    units = counts.index.to_numpy(copy=True)
+    np.random.default_rng(seed).shuffle(units)
+    held_out = []
+    n_val = 0
+    for unit in units:
+        held_out.append(unit)
+        n_val += counts.at[unit]
+        if n_val >= len(df) * val_fraction:
+            break
+    if n_val == len(df):
+        raise ValueError("The requested grouped split leaves no rows for training")
+    val_mask = groups.isin(held_out).to_numpy()
+    return np.flatnonzero(~val_mask), np.flatnonzero(val_mask)

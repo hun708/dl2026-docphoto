@@ -25,7 +25,15 @@ import torch.nn as nn
 class MLP(nn.Module):
     def __init__(self, in_dim: int, hidden: list[int], dropout: float = 0.3, prior: float = 0.5):
         super().__init__()
-        raise NotImplementedError("TASK 2: build the layers")
+        layers = []
+        width = in_dim
+        for next_width in hidden:
+            layers.extend([nn.Linear(width, next_width), nn.ReLU(), nn.Dropout(dropout)])
+            width = next_width
+        self.features = nn.Sequential(*layers)
+        self.head = nn.Linear(width, 1)
+        nn.init.zeros_(self.head.weight)
+        nn.init.constant_(self.head.bias, torch.logit(torch.tensor(float(prior)), eps=1e-6).item())
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        raise NotImplementedError("TASK 2: one number in [0, 1] per row, shape (batch,)")
+        return self.head(self.features(x)).squeeze(-1).sigmoid()

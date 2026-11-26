@@ -1,6 +1,7 @@
 # The build context is sent to the daemon in full. Photographs and checkpoints
 # would make every build slow for no reason.
 .git
+.env
 .venv
 venv
 data
