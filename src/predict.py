@@ -1,16 +1,12 @@
 """Turn a trained checkpoint into a Kaggle submission file.
 
-    python -m src.predict --config configs/cnn.yaml \
-                          --checkpoint models/cnn_best.pt \
-                          --out submissions/cnn_best.csv
+    python -m src.predict --config configs/lab3_mlp.yaml \
+                          --checkpoint models/lab3_mlp.pt \
+                          --out submissions/lab3_mlp.csv
 
-This file is a skeleton. The parts that define the *submission contract* are
-written out, because getting them wrong wastes a submission. The parts that are
-your model are marked TODO; for the lab 3 MLP they are: rebuild the model from
-the checkpoint (it stores the config, the input size and the standardiser),
-turn one image into pixels with `pixels_of_image`, standardise them with the
-stored mean and scale, and run the model. This is homework, since the competition is not open
-yet, and it is the first thing to test when it opens.
+The checkpoint contains the MLP configuration, the weights and the training
+pixel statistics. Each original photograph follows the same 768 px JPEG and
+grayscale preprocessing path used to build the training pixel table.
 
 THE CONTRACT
 ------------
@@ -45,7 +41,11 @@ import argparse
 from pathlib import Path
 
 import pandas as pd
+import torch
 import yaml
+
+from src.data.dataset import pixels_of_original
+from src.models.mlp import MLP
 
 
 def load_model(checkpoint: Path, cfg: dict):
@@ -54,7 +54,22 @@ def load_model(checkpoint: Path, cfg: dict):
     Put the model in eval mode and disable gradients. Return something callable
     that maps one preprocessed image to one float.
     """
-    raise NotImplementedError("TODO: build the model and load the checkpoint")
+    saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
+    architecture = saved["config"]["model"]
+    size = saved["config"]["data"]["pixel_size"]
+    if size != cfg["data"]["pixel_size"] or size * size != saved["in_dim"]:
+        raise ValueError("The input size must match the checkpoint")
+    net = MLP(saved["in_dim"], architecture["hidden"], architecture["dropout"])
+    net.load_state_dict(saved["state_dict"])
+    net.eval()
+    mean, scale = saved["scaler_mean"], saved["scaler_scale"]
+
+    @torch.inference_mode()
+    def predict_pixels(pixels):
+        x = torch.from_numpy((pixels - mean) / scale)
+        return net(x.unsqueeze(0)).item()
+
+    return predict_pixels
 
 
 def preprocess(image_path: Path, cfg: dict):
@@ -64,12 +79,12 @@ def preprocess(image_path: Path, cfg: dict):
     between training and prediction is the single most common reason a good
     validation score turns into a bad leaderboard score.
     """
-    raise NotImplementedError("TODO: load and preprocess a single image")
+    return pixels_of_original(image_path, cfg["data"]["pixel_size"])
 
 
 def predict_one(model, image_path: Path, cfg: dict) -> float:
     """One image in, one number out."""
-    raise NotImplementedError("TODO: run the model, return a float in [0, 1]")
+    return model(preprocess(image_path, cfg))
 
 
 def main() -> None:

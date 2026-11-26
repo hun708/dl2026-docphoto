@@ -76,6 +76,15 @@ def tile_dark_max(gray: np.ndarray, threshold: int = 64) -> float:
     return float(max((t < threshold).mean() for t in _tiles(gray)))
 
 
+def local_ink_contrast(gray: np.ndarray) -> float:
+    """Contrast of dark, stroke-sized details against their local paper background."""
+    h, w = gray.shape
+    center = gray[h // 4:h - h // 4, w // 4:w - w // 4]
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (15, 15))
+    strokes = cv2.morphologyEx(center, cv2.MORPH_BLACKHAT, kernel)
+    return float(np.percentile(strokes, 95))
+
+
 FEATURES = {
     "lap_var": laplacian_variance,
     "dark_frac": dark_fraction,
@@ -87,17 +96,18 @@ FEATURES = {
 }
 
 
-def extract(image_id: str, size: int = FEATURE_SIZE) -> dict:
+def extract(image_id: str, size: int = FEATURE_SIZE, features=FEATURES) -> dict:
     gray = cv2.imread(str(cache_dir(size) / f"{image_id}.jpg"), cv2.IMREAD_GRAYSCALE)
     if gray is None:
         raise FileNotFoundError(f"{image_id} not in the {size} px cache")
-    return {name: fn(gray) for name, fn in FEATURES.items()}
+    return {name: fn(gray) for name, fn in features.items()}
 
 
-def feature_table(df: pd.DataFrame, size: int = FEATURE_SIZE, workers: int = 4) -> pd.DataFrame:
+def feature_table(df: pd.DataFrame, size: int = FEATURE_SIZE, workers: int = 4,
+                  features=FEATURES) -> pd.DataFrame:
     """One row of features per row of `df`, same index."""
     with ThreadPoolExecutor(workers) as ex:
-        rows = list(ex.map(lambda i: extract(i, size), df["image_id"]))
+        rows = list(ex.map(lambda i: extract(i, size, features), df["image_id"]))
     return pd.DataFrame(rows, index=df.index)
 
 

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
@@ -49,16 +50,16 @@ def cache_dir(size: int) -> Path:
     return WORK / f"train_{size}"
 
 
-def _resize_one(src: str, dst: Path, size: int) -> None:
-    im = Image.open(src)
+def _resize_one(src: str | Path, dst: Path | BytesIO, size: int) -> None:
     # A JPEG can be decoded at 1/2, 1/4 or 1/8 scale straight from its DCT
     # coefficients. draft() picks the smallest scale that is still at least
     # the requested size, which makes this loop several times faster than
     # decoding 2048 px and resizing afterwards.
-    im.draft("RGB", (size, size))
-    im = im.convert("RGB")
-    im.thumbnail((size, size), Image.LANCZOS)  # long side -> size, aspect kept
-    im.save(dst, quality=92)
+    with Image.open(src) as photo:
+        photo.draft("RGB", (size, size))
+        im = photo.convert("RGB")
+    im.thumbnail((size, size), Image.LANCZOS)
+    im.save(dst, format="JPEG", quality=92)
 
 
 def build_cache(df: pd.DataFrame, size: int, workers: int = 4) -> Path:
@@ -81,7 +82,7 @@ def build_cache(df: pd.DataFrame, size: int, workers: int = 4) -> Path:
 PAD_GREY = 0.5
 
 
-def pixels_of_image(path: str | Path, size: int) -> np.ndarray:
+def pixels_of_image(path: str | Path | BytesIO, size: int) -> np.ndarray:
     """One photograph as a flat vector of size * size grey levels in [0, 1].
 
     The long side is scaled to `size` with antialiasing, the short side is
@@ -89,9 +90,9 @@ def pixels_of_image(path: str | Path, size: int) -> np.ndarray:
     row. Nothing else: no rectification, no cropping to the page, no
     orientation fix. Whatever the network is to learn, it learns from this.
     """
-    im = Image.open(path)
-    im.draft("L", (size, size))
-    im = im.convert("L")
+    with Image.open(path) as photo:
+        photo.draft("L", (size, size))
+        im = photo.convert("L")
     im.thumbnail((size, size), Image.LANCZOS)
     a = np.asarray(im, dtype=np.float32) / 255.0
     out = np.full((size, size), PAD_GREY, dtype=np.float32)
@@ -100,26 +101,32 @@ def pixels_of_image(path: str | Path, size: int) -> np.ndarray:
     return out.reshape(-1)
 
 
+def pixels_of_original(path: str | Path, size: int) -> np.ndarray:
+    """Reproduce the 768 px training JPEG in memory for an unseen photograph."""
+    with BytesIO() as jpeg:
+        _resize_one(path, jpeg, 768)
+        jpeg.seek(0)
+        return pixels_of_image(jpeg, size)
+
+
 def pixel_table(df: pd.DataFrame, size: int = 64, workers: int = 4) -> np.ndarray:
     """All photographs as one float32 array of shape (len(df), size * size), rows in the order of `df`.
 
     Computed once and stored in data/work/pixels_<size>.npz; later calls load
-    it in milliseconds. Reads the 768 px cache when it exists, the originals
-    otherwise.
+    it in milliseconds. All rows use the same 768 px JPEG preprocessing.
     """
     store = WORK / f"pixels_{size}.npz"
     ids = df["image_id"].to_numpy().astype(str)
     if store.exists():
-        z = np.load(store)
-        if len(z["ids"]) == len(ids) and (z["ids"] == ids).all():
-            return z["x"]
-    source = cache_dir(768)
-    paths = [source / f"{i}.jpg" if (source / f"{i}.jpg").exists() else p
-             for i, p in zip(df["image_id"], df["path"], strict=True)]
+        with np.load(store) as z:
+            if "jpeg_768" in z and np.array_equal(z["ids"], ids):
+                return z["x"]
+    source = build_cache(df, 768, workers)
+    paths = [source / f"{i}.jpg" for i in ids]
     with ThreadPoolExecutor(workers) as ex:
         x = np.stack(list(ex.map(lambda p: pixels_of_image(p, size), paths)))
     WORK.mkdir(parents=True, exist_ok=True)
-    np.savez(store, ids=ids, x=x)
+    np.savez(store, ids=ids, x=x, jpeg_768=True)
     return x
 
 

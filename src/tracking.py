@@ -33,6 +33,8 @@ from src import config
 def init_run(cfg: dict, tags: list[str] | None = None, name: str | None = None):
     """Start a run named after the config. Returns the wandb run (or None when disabled)."""
     mode = os.environ.get("WANDB_MODE", "online")
+    if mode == "disabled":
+        return None
     kwargs = dict(
         project=cfg["wandb"]["project"],
         name=name or cfg["name"],
